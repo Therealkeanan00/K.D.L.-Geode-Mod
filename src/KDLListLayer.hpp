@@ -36,13 +36,15 @@ protected:
     int m_currentTab = 2;
     CCNode* m_modeNode = nullptr;
     CCSprite* m_modeIcon = nullptr;
+    Label* m_statusLabel = nullptr;
+    bool m_expectingLevels = false;
     int m_currentPage = 0;
     std::string m_currentUrl;
 
-    bool init() {
+    bool init() override {
         if (!CCLayer::init()) return false;
         if (Mod::get()->getSettingValue<bool>("custom-menu-music")) {
-            GameManager::sharedState()->fadeInMusic(geode::utils::string::pathToString(Mod::get()->getResourcesDir() / "music.mp3").c_str());
+            GameManager::sharedState()->fadeInMusic((Mod::get()->getResourcesDir() / "music.mp3").c_str());
         }
         
 		auto winSize = CCDirector::get()->getWinSize();
@@ -306,17 +308,23 @@ protected:
         searchButton->setID("search-button");
         m_searchBarMenu->addChild(searchButton);
 
-        m_searchBar = TextInput::create(310.0f, "Search...");
+        m_searchBar = TextInput::create({310.0f, 20.0f}, "Search...");
         m_searchBar->setPosition({165.0f, 15.0f});
-        m_searchBar->setTextAlign(TextInputAlign::Left);
-        auto inputNode = m_searchBar->getInputNode();
-        inputNode->setLabelPlaceholderScale(0.4f);
-        inputNode->setMaxLabelScale(0.4f);
-        auto searchBgSprite = m_searchBar->getBGSprite();
-        searchBgSprite->setContentSize({620.0f, 40.0f});
-        searchBgSprite->setScale(0.5f);
+        m_searchBar->setAlignment(Label::Alignment::Left);
+        m_searchBar->setPlaceholderScale(0.4f);
+        m_searchBar->setFontScale(0.4f);
         m_searchBar->setID("search-bar");
         m_searchBarMenu->addChild(m_searchBar);
+
+        m_statusLabel = Label::create("", "chatFont.fnt");
+        m_statusLabel->setScale(0.75f);
+        m_statusLabel->setMaxWidth(310.0f / 0.75f);
+        m_statusLabel->setBreakWords(true);
+        m_statusLabel->setAlignment(Label::Alignment::Center);
+        m_statusLabel->setPosition({178.0f, 95.0f});
+        m_statusLabel->setVisible(false);
+        m_statusLabel->setID("list-status-label");
+        m_listLayer->addChild(m_statusLabel, 10);
 
         this->setTouchEnabled(true);
 
@@ -344,14 +352,48 @@ public:
         return s;
     }
 
+    void clearListView() {
+        m_expectingLevels = false;
+        if (auto listView = m_listLayer->m_listView) {
+            listView->removeFromParent();
+            listView->release();
+            m_listLayer->m_listView = nullptr;
+        }
+    }
+
+    void setStatusMessage(std::string const& text, ccColor3B color = {220, 220, 220}) {
+        if (!m_statusLabel) return;
+        m_statusLabel->setVisible(!text.empty());
+        if (!text.empty()) {
+            m_statusLabel->setText(text);
+            m_statusLabel->setColor(color);
+        }
+    }
+
     void loadTab(std::string url) {
         m_currentUrl = url;
+        m_allLevels.clear();
+        m_allIds.clear();
+        m_currentPage = 0;
+        updatePageArrows();
+        clearListView();
+
+        if (url.empty()) {
+            setStatusMessage("No levels in this category yet.");
+            return;
+        }
+
         auto res = web::WebRequest().getSync(url);
         if (!res.ok()) {
+            setStatusMessage(
+                fmt::format("Failed to load levels ({}).\nTap refresh to try again.", res.code()),
+                {255, 130, 130}
+            );
             return;
         }
         auto jsonRes = res.json();
         if (!jsonRes) {
+            setStatusMessage("Failed to parse level list.\nTap refresh to try again.", {255, 130, 130});
             return;
         }
         auto json = jsonRes.unwrap();
@@ -362,6 +404,7 @@ public:
         m_allLevels.clear();
         auto result = json.asArray();
         if (!result) {
+            applyFilter();
             return;
         }
         for (auto& entry : result.unwrap()) {
@@ -390,7 +433,7 @@ public:
     }
 
     void onSearch(CCObject*) {
-        if (m_searchBar) m_searchBar->defocus();
+        if (m_searchBar) m_searchBar->unfocus();
 
         auto query = m_searchBar->getString();
         if (m_query != query) {
@@ -407,18 +450,26 @@ public:
         if (m_searchBar && m_searchBarMenu && m_searchBarMenu->isVisible()) {
             auto localPos = m_searchBarMenu->convertToNodeSpace(touch->getLocation());
             if (!m_searchBar->boundingBox().containsPoint(localPos)) {
-                m_searchBar->defocus();
+                m_searchBar->unfocus();
             }
         }
         return false;
     }
     void fetchPage(int page) {
+        clearListView();
+
         int start = page * 10;
         int end = std::min(start + 10, (int)m_allIds.size());
         if (start >= (int)m_allIds.size()) {
-            loadLevelsFinished(CCArray::create(), "");
+            if (!m_query.empty()) {
+                setStatusMessage("No levels match your search.");
+            } else {
+                setStatusMessage("No levels in this category yet.");
+            }
             return;
         }
+
+        setStatusMessage("Loading levels...", {210, 210, 210});
 
         std::string ids;
         for (int i = start; i < end; i++) {
@@ -426,6 +477,7 @@ public:
             ids += std::to_string(m_allIds[i]);
         }
 
+        m_expectingLevels = true;
         auto glm = GameLevelManager::sharedState();
         glm->m_levelManagerDelegate = this;
         auto search = GJSearchObject::create(SearchType::Type19);
@@ -434,19 +486,26 @@ public:
     }
 
     void loadLevelsFinished(CCArray* levels, const char*) override {
-        if (auto listView = m_listLayer->m_listView) {
-            listView->removeFromParent();
-            listView->release();
-            m_listLayer->m_listView = nullptr;
+        if (!m_expectingLevels) return;
+        clearListView();
+
+        if (!levels || levels->count() == 0) {
+            setStatusMessage("No levels found.");
+            return;
         }
 
+        setStatusMessage("");
         auto listView = CustomListView::create(levels, BoomListType::Level, 190.0f, 356.0f);
         listView->retain();
         m_listLayer->addChild(listView, 6, 9);
         m_listLayer->m_listView = listView;
     }
 
-    void loadLevelsFailed(const char*) override {}
+    void loadLevelsFailed(const char*) override {
+        if (!m_expectingLevels) return;
+        clearListView();
+        setStatusMessage("Failed to load levels from GD servers.\nTap refresh to try again.", {255, 130, 130});
+    }
 
     void updatePageArrows() {
         int totalPages = ((int)m_allIds.size() + 10 - 1) / 10;
@@ -470,7 +529,7 @@ public:
     }
 
     void onExit() override {
-        if (m_searchBar) m_searchBar->defocus();
+        if (m_searchBar) m_searchBar->unfocus();
         auto glm = GameLevelManager::sharedState();
         if (glm->m_levelManagerDelegate == this)
             glm->m_levelManagerDelegate = nullptr;
@@ -495,16 +554,17 @@ public:
             BASE_URL "buffunverif/levels",
         };
         static const char* platUrls[] = {
-            "",
-            "",
-            BASE_URL "platverif/levels",
-            BASE_URL "platunverif/levels",
+            BASE_URL "nerfplatverif/levels",
+            BASE_URL "nerfplatunverif/levels",
+            BASE_URL "buffplatverif/levels",
+            BASE_URL "buffplatunverif/levels",
         };
+        if (idx < 0 || idx >= 4) return "";
         return m_platformer ? platUrls[idx] : classicUrls[idx];
     }
 
     void selectTab(int idx) {
-        if (m_platformer && idx < 2) return;
+        if (idx < 0 || idx >= (int)m_tabButtons.size()) return;
         m_currentTab = idx;
 
         for (int i = 0; i < (int)m_tabButtons.size(); i++) {
@@ -516,7 +576,7 @@ public:
         m_query = "";
         if (m_searchBar) {
             m_searchBar->setString("");
-            m_searchBar->defocus();
+            m_searchBar->unfocus();
         }
 
         loadTab(urlForTab(idx));
@@ -541,17 +601,7 @@ public:
     void onModeToggle(CCObject*) {
         m_platformer = !m_platformer;
         updateModeIcon();
-
-        ccColor3B col = m_platformer ? ccColor3B{90, 90, 90} : ccColor3B{255, 255, 255};
-        for (int i = 0; i < 2; i++) {
-            m_tabButtons[i]->setEnabled(!m_platformer);
-            m_tabBkgsGreen[i]->setColor(col);
-            m_tabBkgsBlue[i]->setColor(col);
-            m_tabLabels[i]->setColor(col);
-            m_tabLabels[i]->setOpacity(m_platformer ? 160 : 255);
-        }
-
-        selectTab(m_platformer && m_currentTab < 2 ? 2 : m_currentTab);
+        selectTab(m_currentTab);
     }
 
     void onDiscordButton(CCObject* sender) {
@@ -563,7 +613,7 @@ public:
     }
 
 	void onBack(CCObject*) {
-        if (m_searchBar) m_searchBar->defocus();
+        if (m_searchBar) m_searchBar->unfocus();
         GameManager::sharedState()->fadeInMenuMusic();
         CCDirector::get()->popSceneWithTransition(0.5f, PopTransition::kPopTransitionFade);
     }

@@ -93,3 +93,67 @@ inline void fitKDLListTitle(GJListLayer* list, float maxWidth = 280.0f) {
         }
     }
 }
+
+inline std::string formatKDLListName(std::string const& list) {
+    if (list == "buffverif") return "Buffed Verified";
+    if (list == "nerfverif") return "Nerfed Verified";
+    if (list == "buffunverif") return "Buffed Unverified";
+    if (list == "nerfunverif") return "Nerfed Unverified";
+    if (list == "buffplatverif") return "Buffed Platformer";
+    if (list == "buffplatunverif") return "Buffed Plat. Unverified";
+    if (list == "nerfplatverif") return "Nerfed Platformer";
+    if (list == "nerfplatunverif") return "Nerfed Plat. Unverified";
+    return list;
+}
+
+inline int kdlDemonDifficulty(std::string const& difftxt, int apiDemonType = 0) {
+    auto s = utils::string::toLower(difftxt);
+    if (s.find("extreme demon") != std::string::npos) return static_cast<int>(DemonDifficultyType::ExtremeDemon);
+    if (s.find("insane demon") != std::string::npos) return static_cast<int>(DemonDifficultyType::InsaneDemon);
+    if (s.find("hard demon") != std::string::npos) return static_cast<int>(DemonDifficultyType::HardDemon);
+    if (s.find("medium demon") != std::string::npos) return static_cast<int>(DemonDifficultyType::MediumDemon);
+    if (s.find("easy demon") != std::string::npos) return static_cast<int>(DemonDifficultyType::EasyDemon);
+
+    switch (apiDemonType) {
+        case 2: return static_cast<int>(DemonDifficultyType::EasyDemon);
+        case 3: return static_cast<int>(DemonDifficultyType::MediumDemon);
+        case 4: return static_cast<int>(DemonDifficultyType::HardDemon);
+        case 5: return static_cast<int>(DemonDifficultyType::InsaneDemon);
+        case 6: return static_cast<int>(DemonDifficultyType::ExtremeDemon);
+        default: return static_cast<int>(DemonDifficultyType::HardDemon);
+    }
+}
+
+inline bool isKDLGodlikeRate(std::string const& rate) {
+    return utils::string::toLower(rate) == "godlike";
+}
+
+inline void removeKDLGodlikeFire(CCNode* target) {
+    if (!target) return;
+    if (auto fire = target->getChildByID("kdl-godlike-fire"_spr)) {
+        fire->removeFromParent();
+    }
+}
+
+inline void applyKDLGodlikeFire(CCNode* target) {
+    if (!target) return;
+    removeKDLGodlikeFire(target);
+
+    if (auto diff = typeinfo_cast<GJDifficultySprite*>(target)) {
+        diff->updateFeatureState(GJFeatureState::None);
+    }
+
+    auto fire = CCSprite::create("Godlike_fire.png"_spr);
+    if (!fire) return;
+
+    auto size = target->getContentSize();
+    float yOffset = -0.5f;
+    if (size.height > 54.0f) yOffset = 9.0f;
+    else if (size.height > 40.0f) yOffset = 6.0f;
+
+    fire->setAnchorPoint({0.5f, 0.5f});
+    fire->setPosition({size.width / 2.0f - 1.0f, size.height / 2.0f + yOffset});
+    fire->setScale(1.08f);
+    fire->setID("kdl-godlike-fire"_spr);
+    target->addChild(fire, -1);
+}

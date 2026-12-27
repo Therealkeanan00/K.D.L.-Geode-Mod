@@ -1,26 +1,27 @@
 {
-	"geode": "5.7.1",
+	"geode": "6.2.0",
 	"gd": {
-		"win": "2.2081",
-		"android": "2.2081",
-		"mac": "2.2081",
-		"ios": "2.2081"
+		"win": "2.2091",
+		"android": "2.2091",
+		"mac": "2.2091",
+		"ios": "2.2091"
 	},
 	"id": "memeking16.kdl",
 	"name": "The Keanan Demon List",
-	"version": "v1.7.0",
+	"version": "v1.8.0",
 	"developers": ["MEMEKING16", "Therealkeanan00", "Anticroom"],
-	"description": "a silly list (will update this later)",
+	"description": "In-game integration for The Keanan Demon List (the-kdl.com).",
 	"dependencies": {
-		"geode.node-ids": ">=v1.20.0"
+		"geode.node-ids": ">=v1.25.1"
 	},
 	"links": {
-		"source": "https://github.com/MEME-KING16/KDL",
+		"source": "https://github.com/Therealkeanan00/K.D.L.-Geode-Mod",
+		"homepage": "https://the-kdl.com",
 		"community": "https://discord.gg/jN4ku3ZXdK"
 	},
 	"issues": {
 		"info": "If you have an issue with the mod please report it here!",
-		"url": "https://github.com/MEME-KING16/KDL/issues"
+		"url": "https://github.com/Therealkeanan00/K.D.L.-Geode-Mod/issues"
 	},
 	"tags": [
 		"gameplay",
@@ -39,7 +40,9 @@
 			"resources/mp.png",
 			"resources/KDL_game_bg_01_001.png",
 			"resources/KDL_game_bg_01_002.png",
-			"resources/KDL_diffIcon_10_btn_001.png"
+			"resources/KDL_diffIcon_10_btn_001.png",
+			"resources/Godlike_fire.png",
+			"resources/KDL_infoBtn_001.png"
 		],
 		"files": [
 			"resources/music.mp3"

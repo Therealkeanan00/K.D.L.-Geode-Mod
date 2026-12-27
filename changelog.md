@@ -1,3 +1,11 @@
+# 1.8.0
+- Ported to Geometry Dash 2.2091 and Geode v6.2.0.
+- Added in-game K.D.L. Level Info button and popup on LevelInfoLayer.
+- Added in-game K.D.L. Quests button and popup synced with the-kdl.com.
+- Added clickable player names on K.D.L. Leaderboards opening live Player Profile popups.
+- Added custom Godlike rating fire aura sprite and normalized sub-tier demon difficulty faces.
+- Fixed Classic / Platformer mode toggle, Nerfed platformer tabs, and Geode v6 ScrollLayer alignment.
+- Synced Map Packs, Special Thanks credits, and K.D.L. Unlocked dynamically from the-kdl.com.
 # 1.7.0
 - Added in the buffed platformer list!
 # 1.6.1

@@ -3,13 +3,16 @@
 #include <Geode/utils/web.hpp>
 #include <thread>
 #include "KDLBackground.hpp"
+#include "KDLProfilePopup.hpp"
 
 using namespace geode::prelude;
 
 struct KDLLeaderboardEntry {
     int rank;
+    int siteId;
     std::string name;
     int points;
+    std::string hardest;
 };
 
 class KDLLeaderboardCell : public CCLayer {
@@ -28,9 +31,14 @@ public:
     }
 
 protected:
+    KDLLeaderboardEntry m_entry;
+    bool m_creator = false;
+
     bool init(KDLLeaderboardEntry const& entry, bool creator, int index) {
         if (!CCLayer::init()) return false;
 
+        m_entry = entry;
+        m_creator = creator;
         setContentSize({CELL_WIDTH, CELL_HEIGHT});
 
         auto bg = CCLayerColor::create(ccc4(0, 0, 0, index % 2 == 0 ? 95 : 55), CELL_WIDTH, CELL_HEIGHT);
@@ -47,11 +55,23 @@ protected:
         addChild(rankLabel);
 
         auto nameLabel = CCLabelBMFont::create(entry.name.c_str(), "bigFont.fnt");
-        nameLabel->setAnchorPoint({0.0f, 0.5f});
-        nameLabel->setPosition({55.0f, CELL_HEIGHT / 2.0f});
         nameLabel->limitLabelWidth(150.0f, 0.55f, 0.0f);
         nameLabel->setID("name-label");
-        addChild(nameLabel);
+
+        auto nameBtn = CCMenuItemSpriteExtra::create(
+            nameLabel, this, menu_selector(KDLLeaderboardCell::onOpenProfile)
+        );
+        nameBtn->setAnchorPoint({0.0f, 0.5f});
+        nameBtn->setPosition({55.0f, CELL_HEIGHT / 2.0f});
+        nameBtn->setID("name-button");
+
+        auto nameMenu = CCMenu::create();
+        nameMenu->setContentSize({CELL_WIDTH, CELL_HEIGHT});
+        nameMenu->setAnchorPoint({0.0f, 0.0f});
+        nameMenu->setPosition({0.0f, 0.0f});
+        nameMenu->setID("name-menu");
+        nameMenu->addChild(nameBtn);
+        addChild(nameMenu);
 
         auto ptsLabel = CCLabelBMFont::create(fmt::format("{} pts", entry.points).c_str(), "goldFont.fnt");
         ptsLabel->setAnchorPoint({1.0f, 0.5f});
@@ -81,6 +101,20 @@ protected:
         }
 
         return true;
+    }
+
+    void onOpenProfile(CCObject*) {
+        KDLProfileData initData;
+        initData.siteId = m_entry.siteId;
+        initData.username = m_entry.name;
+        if (!m_creator) {
+            initData.rank = m_entry.rank;
+            initData.points = m_entry.points;
+            initData.hardest = m_entry.hardest;
+        }
+        if (auto popup = KDLProfilePopup::create(std::move(initData))) {
+            popup->show();
+        }
     }
 };
 
@@ -165,15 +199,11 @@ protected:
         searchButton->setID("search-button");
         m_searchBarMenu->addChild(searchButton);
 
-        m_searchBar = TextInput::create(310.0f, "Search...");
+        m_searchBar = TextInput::create({310.0f, 20.0f}, "Search...");
         m_searchBar->setPosition({165.0f, 15.0f});
-        m_searchBar->setTextAlign(TextInputAlign::Left);
-        auto inputNode = m_searchBar->getInputNode();
-        inputNode->setLabelPlaceholderScale(0.4f);
-        inputNode->setMaxLabelScale(0.4f);
-        auto searchBgSprite = m_searchBar->getBGSprite();
-        searchBgSprite->setContentSize({620.0f, 40.0f});
-        searchBgSprite->setScale(0.5f);
+        m_searchBar->setAlignment(Label::Alignment::Left);
+        m_searchBar->setPlaceholderScale(0.4f);
+        m_searchBar->setFontScale(0.4f);
         m_searchBar->setID("search-bar");
         m_searchBarMenu->addChild(m_searchBar);
 
@@ -217,8 +247,10 @@ protected:
                         for (auto& entry : arr.unwrap()) {
                             entries.push_back({
                                 rank++,
+                                entry.get<int>("siteID").unwrapOr(0),
                                 entry.get<std::string>("name").unwrapOr("Unknown"),
-                                entry.get<int>("points").unwrapOr(0)
+                                entry.get<int>("points").unwrapOr(0),
+                                entry.get<std::string>("hardest").unwrapOr("")
                             });
                         }
                     }
@@ -252,7 +284,7 @@ protected:
     }
 
     void onSearch(CCObject*) {
-        if (m_searchBar) m_searchBar->defocus();
+        if (m_searchBar) m_searchBar->unfocus();
 
         auto query = m_searchBar->getString();
         if (m_query != query) {
@@ -269,14 +301,14 @@ protected:
         if (m_searchBar && m_searchBarMenu && m_searchBarMenu->isVisible()) {
             auto localPos = m_searchBarMenu->convertToNodeSpace(touch->getLocation());
             if (!m_searchBar->boundingBox().containsPoint(localPos)) {
-                m_searchBar->defocus();
+                m_searchBar->unfocus();
             }
         }
         return false;
     }
 
     void onExit() override {
-        if (m_searchBar) m_searchBar->defocus();
+        if (m_searchBar) m_searchBar->unfocus();
         CCLayer::onExit();
     }
 
@@ -319,7 +351,7 @@ protected:
     }
 
     void keyBackClicked() override {
-        if (m_searchBar) m_searchBar->defocus();
+        if (m_searchBar) m_searchBar->unfocus();
         CCDirector::get()->popSceneWithTransition(0.5f, PopTransition::kPopTransitionFade);
     }
 

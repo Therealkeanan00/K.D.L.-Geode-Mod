@@ -1,243 +1,467 @@
 #pragma once
 #include <Geode/Geode.hpp>
 #include <Geode/utils/web.hpp>
+#include <Geode/ui/Label.hpp>
+#include <Geode/ui/Scrollbar.hpp>
+#include <algorithm>
+#include <optional>
+#include <string>
 #include <thread>
-#include <map>
+#include <unordered_map>
+#include <vector>
 #include "KDLBackground.hpp"
 
 using namespace geode::prelude;
 
-#define KDL_CREDITS_URL "https://raw.githubusercontent.com/Therealkeanan00/Keanan-Demon-List-Updated-Geometry-Dash/main/Credits.json"
+#define KDL_THANKS_URL "https://the-kdl.com/api/thanks"
+#define KDL_USERS_URL "https://the-kdl.com/api/users/all"
 
-struct KDLCreditEntry {
-    int accountId;
+struct KDLSiteUser {
+    int id = 0;
+    std::string username;
+    bool unlocked = false;
+    std::string gradStart;
+    std::string gradEnd;
+};
+
+struct KDLCreditRow {
+    int siteId = 0;
     std::string name;
-    std::string tab;
+    std::string desc;
+    std::optional<ccColor3B> nameColor;
+    bool unlocked = false;
+};
+
+struct KDLCreditSection {
+    std::string title;
+    bool isUnlocked = false;
+    std::vector<KDLCreditRow> rows;
 };
 
 class KDLCreditsPopup : public geode::Popup {
 protected:
-    static constexpr float LIST_WIDTH = 320.0f;
-    static constexpr float LIST_HEIGHT = 175.0f;
-    static constexpr float HEADER_HEIGHT = 30.0f;
-    static constexpr float PLAYER_HEIGHT = 50.0f;
+    static constexpr float POPUP_W = 400.0f;
+    static constexpr float POPUP_H = 265.0f;
+    static constexpr float LIST_W = 340.0f;
+    static constexpr float LIST_H = 178.0f;
+    static constexpr float HEADER_H = 26.0f;
 
     ScrollLayer* m_scroll = nullptr;
-    LoadingCircle* m_loadingCircle = nullptr;
+    LoadingCircle* m_loading = nullptr;
     int m_requestId = 0;
-    // SimplePlayer nodes per account id, updated once icon data arrives
-    std::map<int, std::vector<Ref<SimplePlayer>>> m_playerNodes;
+
+    static std::optional<ccColor3B> parseHex(std::string const& hex) {
+        if (hex.size() != 7 || hex[0] != '#') return std::nullopt;
+        auto r = utils::numFromString<int>(hex.substr(1, 2), 16);
+        auto g = utils::numFromString<int>(hex.substr(3, 2), 16);
+        auto b = utils::numFromString<int>(hex.substr(5, 2), 16);
+        if (!r || !g || !b) return std::nullopt;
+        return ccColor3B{
+            static_cast<GLubyte>(std::clamp(r.unwrap(), 0, 255)),
+            static_cast<GLubyte>(std::clamp(g.unwrap(), 0, 255)),
+            static_cast<GLubyte>(std::clamp(b.unwrap(), 0, 255))
+        };
+    }
+
+    static std::optional<ccColor3B> userColor(KDLSiteUser const& u) {
+        auto brightEnough = [](ccColor3B c) {
+            return (0.299f * c.r + 0.587f * c.g + 0.114f * c.b) >= 65.0f;
+        };
+        if (auto c = parseHex(u.gradStart); c && brightEnough(*c)) return c;
+        if (auto c = parseHex(u.gradEnd); c && brightEnough(*c)) return c;
+        return std::nullopt;
+    }
+
+    static std::optional<int> parseUserTag(std::string const& text) {
+        auto s = utils::string::trim(text);
+        if (s.size() < 6 || !s.starts_with("<id:") || s.back() != '>') return std::nullopt;
+        auto num = utils::numFromString<int>(s.substr(4, s.size() - 5));
+        if (!num || num.unwrap() <= 0) return std::nullopt;
+        return num.unwrap();
+    }
+
+    static std::string resolveTags(std::string const& text, std::unordered_map<int, KDLSiteUser> const& users) {
+        std::string out;
+        out.reserve(text.size());
+        size_t pos = 0;
+        while (pos < text.size()) {
+            auto start = text.find("<id:", pos);
+            if (start == std::string::npos) {
+                out.append(text, pos, std::string::npos);
+                break;
+            }
+            out.append(text, pos, start - pos);
+            auto end = text.find('>', start + 4);
+            if (end == std::string::npos) {
+                out.append(text, start, std::string::npos);
+                break;
+            }
+            auto idRes = utils::numFromString<int>(text.substr(start + 4, end - start - 4));
+            if (idRes) {
+                if (auto it = users.find(idRes.unwrap()); it != users.end() && !it->second.username.empty()) {
+                    out += it->second.username;
+                    pos = end + 1;
+                    continue;
+                }
+            }
+            out.append(text, start, end - start + 1);
+            pos = end + 1;
+        }
+        return out;
+    }
 
     bool init() {
-        if (!Popup::init(380.0f, 250.0f)) return false;
-        setTitle("K.D.L. Credits");
+        if (!Popup::init(POPUP_W, POPUP_H)) return false;
+
+        this->setID("kdl-credits-popup"_spr);
+        this->setTitle("K.D.L. Credits");
 
         auto center = m_mainLayer->getContentSize() / 2.0f;
+        float listX = center.width - 5.0f;
+        float listY = center.height - 10.0f;
 
         auto listBg = CCScale9Sprite::create("square02b_001.png");
-        listBg->setContentSize({LIST_WIDTH + 10.0f, LIST_HEIGHT + 10.0f});
+        listBg->setContentSize({LIST_W + 10.0f, LIST_H + 10.0f});
         listBg->setColor({0, 0, 0});
         listBg->setOpacity(120);
-        listBg->setPosition({center.width, center.height - 12.0f});
+        listBg->setPosition({listX, listY});
+        listBg->setID("credits-list-bg");
         m_mainLayer->addChild(listBg);
 
-        m_scroll = ScrollLayer::create({LIST_WIDTH, LIST_HEIGHT});
-        m_scroll->setPosition({center.width - LIST_WIDTH / 2.0f, center.height - 12.0f - LIST_HEIGHT / 2.0f});
+        m_scroll = ScrollLayer::create({LIST_W, LIST_H});
+        m_scroll->ignoreAnchorPointForPosition(false);
+        m_scroll->setAnchorPoint({0.5f, 0.5f});
+        m_scroll->setPosition({listX, listY});
+        m_scroll->m_contentLayer->setAnchorPoint({0.0f, 0.0f});
+        m_scroll->setID("credits-scroll");
         m_mainLayer->addChild(m_scroll);
 
-        m_loadingCircle = LoadingCircle::create();
-        m_loadingCircle->setParentLayer(m_mainLayer);
-        m_loadingCircle->setPosition(center - m_mainLayer->getPosition());
-        m_loadingCircle->show();
+        auto scrollbar = Scrollbar::create(m_scroll);
+        scrollbar->setPosition({listX + LIST_W / 2.0f + 12.0f, listY});
+        scrollbar->setID("credits-scrollbar");
+        m_mainLayer->addChild(scrollbar);
+
+        auto refreshSpr = CCSprite::createWithSpriteFrameName("GJ_updateBtn_001.png");
+        refreshSpr->setScale(0.55f);
+        auto refreshBtn = CCMenuItemSpriteExtra::create(
+            refreshSpr, this, menu_selector(KDLCreditsPopup::onRefresh)
+        );
+        refreshBtn->setPosition({POPUP_W - 22.0f, POPUP_H - 22.0f});
+        refreshBtn->setID("refresh-credits-button");
+        m_buttonMenu->addChild(refreshBtn);
+
+        auto footer = Label::create(
+            "Synced live from the-kdl.com/thanks.html - Tap a name to open profile",
+            "chatFont.fnt"
+        );
+        footer->setScale(0.54f);
+        footer->setColor({200, 200, 200});
+        footer->setPosition({center.width, 16.0f});
+        footer->setID("credits-footer-label");
+        m_mainLayer->addChild(footer);
+
+        m_loading = LoadingCircle::create();
+        m_loading->setParentLayer(m_mainLayer);
+        m_loading->setPosition({listX - m_mainLayer->getPositionX(), listY - m_mainLayer->getPositionY()});
+        m_loading->setID("credits-loading-circle");
+        m_loading->show();
 
         loadCredits();
         return true;
     }
 
+    void onRefresh(CCObject*) {
+        loadCredits();
+    }
+
     void loadCredits() {
-        int requestId = ++m_requestId;
+        int reqId = ++m_requestId;
+        m_loading->setVisible(true);
+        m_scroll->m_contentLayer->removeAllChildren();
+
         Ref<KDLCreditsPopup> self = this;
 
-        std::thread([self, requestId] {
-            auto res = web::WebRequest().getSync(KDL_CREDITS_URL);
+        std::thread([self, reqId] {
+            auto thanksRes = web::WebRequest().getSync(KDL_THANKS_URL);
+            auto usersRes = web::WebRequest().getSync(KDL_USERS_URL);
 
-            std::vector<KDLCreditEntry> entries;
-            bool ok = false;
+            std::unordered_map<int, KDLSiteUser> users;
+            std::vector<KDLSiteUser> unlocked;
 
-            if (res.ok()) {
-                if (auto jsonRes = res.json(); jsonRes.isOk()) {
-                    if (auto arr = jsonRes.unwrap().asArray(); arr.isOk()) {
-                        ok = true;
-                        for (auto& entry : arr.unwrap()) {
-                            entries.push_back({
-                                entry.get<int>("id").unwrapOr(0),
-                                entry.get<std::string>("name").unwrapOr("Unknown"),
-                                entry.get<std::string>("tab").unwrapOr("Credits")
-                            });
+            if (usersRes.ok()) {
+                if (auto jsonRes = usersRes.json(); jsonRes && jsonRes.unwrap().get<bool>("success").unwrapOr(false)) {
+                    if (auto arr = jsonRes.unwrap()["users"].asArray(); arr) {
+                        for (auto const& u : arr.unwrap()) {
+                            KDLSiteUser user{
+                                u.get<int>("id").unwrapOr(0),
+                                u.get<std::string>("username").unwrapOr(""),
+                                u.get<int>("unlocked").unwrapOr(0) == 1 || u.get<bool>("unlocked").unwrapOr(false),
+                                u.get<std::string>("gradstart").unwrapOr(""),
+                                u.get<std::string>("gradend").unwrapOr("")
+                            };
+                            if (user.id <= 0 || user.username.empty()) continue;
+                            users[user.id] = user;
+                            if (user.unlocked) unlocked.push_back(std::move(user));
                         }
                     }
                 }
             }
 
-            Loader::get()->queueInMainThread([self, requestId, ok, entries = std::move(entries)] {
-                if (requestId != self->m_requestId) return;
-                self->m_loadingCircle->setVisible(false);
+            std::vector<KDLCreditSection> sections;
+            bool thanksOk = false;
+            bool hasUnlockedTab = false;
+
+            if (thanksRes.ok()) {
+                if (auto jsonRes = thanksRes.json(); jsonRes && jsonRes.unwrap().get<bool>("success").unwrapOr(false)) {
+                    if (auto tabs = jsonRes.unwrap()["tabs"].asArray(); tabs) {
+                        thanksOk = true;
+                        for (auto const& tab : tabs.unwrap()) {
+                            KDLCreditSection sec;
+                            sec.title = tab.get<std::string>("name").unwrapOr("Credits");
+                            if (utils::string::toLower(sec.title).find("unlocked") != std::string::npos) {
+                                hasUnlockedTab = true;
+                                sec.isUnlocked = true;
+                            }
+
+                            if (auto rows = tab["rows"].asArray(); rows) {
+                                for (auto const& r : rows.unwrap()) {
+                                    auto rawName = r.get<std::string>("name").unwrapOr("");
+                                    auto rawDesc = r.get<std::string>("desc").unwrapOr("");
+                                    if (utils::string::trim(rawName).empty() && utils::string::trim(rawDesc).empty()) {
+                                        continue;
+                                    }
+
+                                    KDLCreditRow row;
+                                    if (auto tagId = parseUserTag(rawName)) {
+                                        if (auto it = users.find(*tagId); it != users.end()) {
+                                            row.siteId = it->second.id;
+                                            row.name = it->second.username;
+                                            row.nameColor = userColor(it->second);
+                                            row.unlocked = it->second.unlocked;
+                                        }
+                                    }
+                                    if (row.name.empty()) {
+                                        row.name = resolveTags(rawName, users);
+                                    }
+                                    row.desc = resolveTags(rawDesc, users);
+
+                                    if (!row.name.empty()) {
+                                        sec.rows.push_back(std::move(row));
+                                    }
+                                }
+                            }
+
+                            if (!sec.rows.empty()) {
+                                sections.push_back(std::move(sec));
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (!hasUnlockedTab && !unlocked.empty()) {
+                std::sort(unlocked.begin(), unlocked.end(), [](KDLSiteUser const& a, KDLSiteUser const& b) {
+                    return a.id < b.id;
+                });
+
+                KDLCreditSection sec;
+                sec.title = "K.D.L. Unlocked";
+                sec.isUnlocked = true;
+                for (auto const& u : unlocked) {
+                    sec.rows.push_back({u.id, u.username, "", userColor(u), true});
+                }
+                sections.push_back(std::move(sec));
+            }
+
+            bool ok = thanksOk || !sections.empty();
+
+            Loader::get()->queueInMainThread([self, reqId, ok, sections = std::move(sections)] {
+                if (reqId != self->m_requestId) return;
+                self->m_loading->setVisible(false);
+
                 if (!ok) {
-                    Notification::create("Failed to load credits! Please try again later.. Please Message Keanan about this issue if it persists.", NotificationIcon::Error)->show();
+                    self->showMessage(
+                        "Failed to load credits from the-kdl.com.\nTap refresh to try again.",
+                        {255, 130, 130}
+                    );
+                    Notification::create(
+                        "Failed to load credits! Please try again later.",
+                        NotificationIcon::Error
+                    )->show();
                     return;
                 }
-                self->populate(entries);
+                if (sections.empty()) {
+                    self->showMessage("No credits found.", {210, 210, 210});
+                    return;
+                }
+
+                self->populate(sections);
             });
         }).detach();
     }
 
-    void populate(std::vector<KDLCreditEntry> const& entries) {
+    void showMessage(std::string const& text, ccColor3B color) {
+        auto content = m_scroll->m_contentLayer;
+        content->removeAllChildren();
+        content->setContentSize({LIST_W, LIST_H});
+
+        constexpr float scale = 0.70f;
+        auto msg = Label::create(text, "chatFont.fnt");
+        msg->setScale(scale);
+        msg->setMaxWidth((LIST_W - 32.0f) / scale);
+        msg->setBreakWords(true);
+        msg->setAlignment(Label::Alignment::Center);
+        msg->setColor(color);
+        msg->setPosition({LIST_W / 2.0f, LIST_H / 2.0f});
+        msg->setID("credits-status-message");
+        content->addChild(msg);
+
+        m_scroll->moveToTop();
+    }
+
+    void populate(std::vector<KDLCreditSection> const& sections) {
         auto content = m_scroll->m_contentLayer;
         content->removeAllChildren();
 
-        float totalHeight = 0.0f;
-        std::string lastTab;
-        for (auto& entry : entries) {
-            if (entry.tab != lastTab) {
-                totalHeight += HEADER_HEIGHT;
-                lastTab = entry.tab;
+        constexpr float descScale = 0.62f;
+        constexpr float padX = 12.0f;
+        constexpr float padY = 6.0f;
+        constexpr float nameRowH = 18.0f;
+        constexpr float descGap = 3.0f;
+
+        std::vector<std::pair<CCNode*, float>> rows;
+        float totalH = 0.0f;
+        int rowIdx = 0;
+
+        for (auto const& sec : sections) {
+            auto headerRow = CCNode::create();
+            headerRow->setContentSize({LIST_W, HEADER_H});
+            headerRow->setAnchorPoint({0.0f, 0.0f});
+
+            auto headerBg = CCLayerColor::create(
+                sec.isUnlocked ? ccc4(78, 28, 128, 155) : ccc4(0, 0, 0, 125),
+                LIST_W, HEADER_H
+            );
+            headerRow->addChild(headerBg);
+
+            auto header = CCLabelBMFont::create(sec.title.c_str(), "bigFont.fnt");
+            header->limitLabelWidth(LIST_W - 95.0f, 0.46f, 0.16f);
+            header->setPosition({LIST_W / 2.0f, HEADER_H / 2.0f});
+            if (sec.isUnlocked) header->setColor({235, 200, 255});
+            headerRow->addChild(header);
+
+            if (sec.isUnlocked) {
+                auto count = CCLabelBMFont::create(fmt::format("{}", sec.rows.size()).c_str(), "goldFont.fnt");
+                count->setAnchorPoint({1.0f, 0.5f});
+                count->setScale(0.45f);
+                count->setPosition({LIST_W - 10.0f, HEADER_H / 2.0f});
+                headerRow->addChild(count);
             }
-            totalHeight += PLAYER_HEIGHT;
+
+            rows.push_back({headerRow, HEADER_H});
+            totalH += HEADER_H;
+
+            for (auto const& entry : sec.rows) {
+                Label* descLbl = nullptr;
+                float descH = 0.0f;
+                if (!entry.desc.empty()) {
+                    descLbl = Label::create(entry.desc, "chatFont.fnt");
+                    descLbl->setScale(descScale);
+                    descLbl->setMaxWidth((LIST_W - padX * 2.0f) / descScale);
+                    descLbl->setBreakWords(true);
+                    descLbl->setAlignment(Label::Alignment::Left);
+                    descLbl->setColor({220, 220, 220});
+                    descLbl->validate();
+                    descH = std::max(10.0f, descLbl->getScaledContentSize().height);
+                }
+
+                float rowH = descLbl ? (padY * 2.0f + nameRowH + descGap + descH) : 30.0f;
+
+                auto row = CCNode::create();
+                row->setContentSize({LIST_W, rowH});
+                row->setAnchorPoint({0.0f, 0.0f});
+
+                ccColor4B bgCol = sec.isUnlocked
+                    ? ccc4(52, 20, 82, rowIdx % 2 == 0 ? 75 : 45)
+                    : ccc4(0, 0, 0, rowIdx % 2 == 0 ? 65 : 35);
+                rowIdx++;
+
+                row->addChild(CCLayerColor::create(bgCol, LIST_W, rowH));
+
+                float nameY = descLbl ? (rowH - padY - nameRowH / 2.0f) : (rowH / 2.0f);
+                bool showBadge = entry.unlocked && !sec.isUnlocked;
+                float maxNameW = LIST_W - padX * 2.0f - (showBadge ? 62.0f : 0.0f);
+
+                CCLabelBMFont* nameLbl = nullptr;
+                if (entry.nameColor) {
+                    nameLbl = CCLabelBMFont::create(entry.name.c_str(), "bigFont.fnt");
+                    nameLbl->setColor(*entry.nameColor);
+                    nameLbl->limitLabelWidth(maxNameW, 0.48f, 0.16f);
+                } else {
+                    nameLbl = CCLabelBMFont::create(entry.name.c_str(), "goldFont.fnt");
+                    nameLbl->limitLabelWidth(maxNameW, 0.62f, 0.18f);
+                }
+                nameLbl->setAnchorPoint({0.0f, 0.5f});
+
+                if (entry.siteId > 0) {
+                    auto menu = CCMenu::create();
+                    menu->setContentSize({LIST_W, rowH});
+                    menu->setAnchorPoint({0.0f, 0.0f});
+                    menu->setPosition({0.0f, 0.0f});
+
+                    auto btn = CCMenuItemSpriteExtra::create(
+                        nameLbl, this, menu_selector(KDLCreditsPopup::onOpenSiteProfile)
+                    );
+                    btn->setTag(entry.siteId);
+                    btn->setAnchorPoint({0.0f, 0.5f});
+                    btn->setPosition({padX, nameY});
+                    menu->addChild(btn);
+                    row->addChild(menu);
+                } else {
+                    nameLbl->setPosition({padX, nameY});
+                    row->addChild(nameLbl);
+                }
+
+                if (showBadge) {
+                    auto badge = Label::create("Unlocked", "chatFont.fnt");
+                    badge->setScale(0.52f);
+                    badge->setColor({210, 155, 255});
+                    badge->setAnchorPoint({1.0f, 0.5f});
+                    badge->setPosition({LIST_W - padX, nameY});
+                    row->addChild(badge);
+                }
+
+                if (descLbl) {
+                    descLbl->setAnchorPoint({0.0f, 1.0f});
+                    descLbl->setPosition({padX, rowH - padY - nameRowH - descGap});
+                    row->addChild(descLbl);
+                }
+
+                rows.push_back({row, rowH});
+                totalH += rowH;
+            }
         }
-        float contentHeight = std::max(totalHeight, LIST_HEIGHT);
-        content->setContentSize({LIST_WIDTH, contentHeight});
 
-        float y = contentHeight;
-        lastTab.clear();
-        int rowIndex = 0;
-        m_playerNodes.clear();
-        for (auto& entry : entries) {
-            if (entry.tab != lastTab) {
-                lastTab = entry.tab;
-                y -= HEADER_HEIGHT;
+        float contentH = std::max(totalH, LIST_H);
+        content->setContentSize({LIST_W, contentH});
 
-                auto headerRow = CCNode::create();
-                headerRow->setContentSize({LIST_WIDTH, HEADER_HEIGHT});
-                headerRow->setAnchorPoint({0.0f, 0.0f});
-                headerRow->setPosition({0.0f, y});
-                content->addChild(headerRow);
-
-                auto headerBg = CCLayerColor::create(ccc4(0, 0, 0, 110), LIST_WIDTH, HEADER_HEIGHT);
-                headerBg->setPosition({0.0f, 0.0f});
-                headerRow->addChild(headerBg);
-
-                auto header = CCLabelBMFont::create(entry.tab.c_str(), "bigFont.fnt");
-                header->limitLabelWidth(LIST_WIDTH - 60.0f, 0.5f, 0.1f);
-                header->setPosition({LIST_WIDTH / 2.0f, HEADER_HEIGHT / 2.0f});
-                headerRow->addChild(header);
-            }
-
-            y -= PLAYER_HEIGHT;
-
-            auto row = CCNode::create();
-            row->setContentSize({LIST_WIDTH, PLAYER_HEIGHT});
-            row->setAnchorPoint({0.0f, 0.0f});
-            row->setPosition({0.0f, y});
-            content->addChild(row);
-
-            auto rowBg = CCLayerColor::create(
-                ccc4(0, 0, 0, rowIndex++ % 2 == 0 ? 60 : 30), LIST_WIDTH, PLAYER_HEIGHT
-            );
-            rowBg->setPosition({0.0f, 0.0f});
-            row->addChild(rowBg);
-
-            auto player = SimplePlayer::create(1);
-            player->updatePlayerFrame(1, IconType::Cube);
-            player->setPosition({35.0f, PLAYER_HEIGHT / 2.0f});
-            row->addChild(player);
-            if (entry.accountId > 0) m_playerNodes[entry.accountId].push_back(player);
-
-            auto nameLabel = CCLabelBMFont::create(entry.name.c_str(), "goldFont.fnt");
-            nameLabel->setScale(0.8f);
-            nameLabel->limitLabelWidth(LIST_WIDTH - 100.0f, 0.8f, 0.1f);
-            nameLabel->setAnchorPoint({0.0f, 0.5f});
-
-            auto menu = CCMenu::create();
-            menu->setContentSize({LIST_WIDTH, PLAYER_HEIGHT});
-            menu->setAnchorPoint({0.0f, 0.0f});
-            menu->setPosition({0.0f, 0.0f});
-            auto nameBtn = CCMenuItemSpriteExtra::create(
-                nameLabel, this, menu_selector(KDLCreditsPopup::onProfile)
-            );
-            nameBtn->setTag(entry.accountId);
-            nameBtn->setAnchorPoint({0.0f, 0.5f});
-            nameBtn->setPosition({65.0f, PLAYER_HEIGHT / 2.0f});
-            menu->addChild(nameBtn);
-            row->addChild(menu);
+        float y = contentH;
+        for (auto& [node, h] : rows) {
+            y -= h;
+            node->setPosition({0.0f, y});
+            content->addChild(node);
         }
 
         m_scroll->moveToTop();
-        fetchPlayerIcons();
-    }
-
-    static std::map<int, std::string> parseRobtopResponse(std::string const& body) {
-        std::map<int, std::string> out;
-        std::vector<std::string> parts;
-        size_t start = 0;
-        while (start <= body.size()) {
-            auto end = body.find(':', start);
-            if (end == std::string::npos) { parts.push_back(body.substr(start)); break; }
-            parts.push_back(body.substr(start, end - start));
-            start = end + 1;
-        }
-        for (size_t i = 0; i + 1 < parts.size(); i += 2) {
-            out[utils::numFromString<int>(parts[i]).unwrapOr(-1)] = parts[i + 1];
-        }
-        return out;
-    }
-
-    void fetchPlayerIcons() {
-        int requestId = m_requestId;
-        Ref<KDLCreditsPopup> self = this;
-
-        std::vector<int> ids;
-        for (auto& [accountId, nodes] : m_playerNodes) ids.push_back(accountId);
-
-        std::thread([self, requestId, ids = std::move(ids)] {
-            for (int accountId : ids) {
-                auto res = web::WebRequest()
-                    .bodyString(fmt::format("targetAccountID={}&secret=Wmfd2893gb7", accountId))
-                    .header("Content-Type", "application/x-www-form-urlencoded")
-                    .postSync("https://www.boomlings.com/database/getGJUserInfo20.php");
-
-                if (!res.ok()) continue;
-                auto body = res.string().unwrapOr("");
-                if (body.empty() || body == "-1") continue;
-
-                auto data = parseRobtopResponse(body);
-                int cube = utils::numFromString<int>(data[21]).unwrapOr(1);
-                int color1 = utils::numFromString<int>(data[10]).unwrapOr(0);
-                int color2 = utils::numFromString<int>(data[11]).unwrapOr(0);
-                bool glow = utils::numFromString<int>(data[28]).unwrapOr(0) > 0;
-                int glowColor = utils::numFromString<int>(data[51]).unwrapOr(-1);
-                if (glowColor < 0) glowColor = color2;
-
-                Loader::get()->queueInMainThread([self, requestId, accountId, cube, color1, color2, glow, glowColor] {
-                    if (requestId != self->m_requestId) return;
-                    auto it = self->m_playerNodes.find(accountId);
-                    if (it == self->m_playerNodes.end()) return;
-
-                    auto gm = GameManager::sharedState();
-                    for (auto& player : it->second) {
-                        player->updatePlayerFrame(cube, IconType::Cube);
-                        player->setColors(gm->colorForIdx(color1), gm->colorForIdx(color2));
-                        if (glow) player->setGlowOutline(gm->colorForIdx(glowColor));
-                    }
-                });
-            }
-        }).detach();
     }
 
 // btw keanan REALLY likes femboys ( expecially Glownick :3 )
 
-    void onProfile(CCObject* sender) {
-        int accountId = static_cast<CCNode*>(sender)->getTag();
-        if (accountId > 0) ProfilePage::create(accountId, false)->show();
+    void onOpenSiteProfile(CCObject* sender) {
+        int siteId = static_cast<CCNode*>(sender)->getTag();
+        if (siteId > 0) {
+            web::openLinkInBrowser(fmt::format("https://the-kdl.com/user/{}", siteId));
+        }
     }
 
 public:
